@@ -16,12 +16,14 @@ import {
   DAILY_PLATFORM,
   HOURLY,
   DAILY_AGE,
-  AGE_TOTALS,
+  DATES,
   AGE_KEYS,
   mmdd,
+  type AgeKey,
 } from "@/lib/trends";
 
-type Unit = "day" | "hour" | "age";
+type Unit = "day" | "hour";
+type AgeSel = "all" | AgeKey;
 
 const C = {
   igSpend: "#B8483B", // 지출 IG (terracotta)
@@ -143,12 +145,18 @@ function ChartTooltip({
 }
 
 export default function TrendChart() {
+  // 연령(필터)과 단위(일별/시간대별)는 독립 — 함께 선택 가능
+  const [age, setAge] = useState<AgeSel>("all");
   const [unit, setUnit] = useState<Unit>("day");
 
   const isDay = unit === "day";
+  const isAll = age === "all";
+  const dayAll = isDay && isAll;
+  // 시간대별 × 연령: Meta가 분해 데이터를 제공하지 않음 → 전체 기준 표시
+  const hourAgeNoData = !isDay && !isAll;
 
   const data = useMemo(() => {
-    if (unit === "day") {
+    if (dayAll) {
       return DAILY_PLATFORM.map((d) => ({
         label: mmdd(d.date),
         date: d.date,
@@ -158,24 +166,29 @@ export default function TrendChart() {
         "클릭·FB": d.fbClicks,
       }));
     }
-    if (unit === "hour") {
-      return HOURLY.map((h) => ({
-        label: `${h.hour}시`,
-        지출: h.spend,
-        클릭: h.clicks,
-      }));
+    if (isDay) {
+      // 일별 + 특정 연령
+      return DATES.map((dt) => {
+        const a = DAILY_AGE.find((x) => x.date === dt)!;
+        return {
+          label: mmdd(dt),
+          date: dt,
+          지출: a.spend[age as AgeKey],
+          클릭: a.clicks[age as AgeKey],
+        };
+      });
     }
-    // age
-    return AGE_TOTALS.map((a) => ({
-      label: `${a.age}세`,
-      지출: a.spend,
-      클릭: a.clicks,
+    // 시간대별 (전체/연령 동일 — 시간대별 연령 분해 미제공)
+    return HOURLY.map((h) => ({
+      label: `${h.hour}시`,
+      지출: h.spend,
+      클릭: h.clicks,
     }));
-  }, [unit]);
+  }, [dayAll, isDay, age]);
 
   return (
     <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
-      {/* 헤더 + 단위 드롭다운 (일별 / 시간대별 / 연령별) */}
+      {/* 헤더 + 드롭다운 (연령 → 단위 순) */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-[var(--text)]">
           지출 · 클릭 추이
@@ -183,16 +196,30 @@ export default function TrendChart() {
             (지출=막대 / 클릭=선)
           </span>
         </h2>
-        <select
-          value={unit}
-          onChange={(e) => setUnit(e.target.value as Unit)}
-          className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-sm font-medium text-[var(--text)] outline-none focus:border-brand"
-          aria-label="기간 단위"
-        >
-          <option value="day">일별</option>
-          <option value="hour">시간대별</option>
-          <option value="age">연령별</option>
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            value={age}
+            onChange={(e) => setAge(e.target.value as AgeSel)}
+            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-sm font-medium text-[var(--text)] outline-none focus:border-brand"
+            aria-label="연령 선택"
+          >
+            <option value="all">전체 연령</option>
+            {AGE_KEYS.map((k) => (
+              <option key={k} value={k}>
+                {k}세
+              </option>
+            ))}
+          </select>
+          <select
+            value={unit}
+            onChange={(e) => setUnit(e.target.value as Unit)}
+            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-sm font-medium text-[var(--text)] outline-none focus:border-brand"
+            aria-label="기간 단위"
+          >
+            <option value="day">일별</option>
+            <option value="hour">시간대별</option>
+          </select>
+        </div>
       </div>
 
       <div className="h-80 w-full">
@@ -234,8 +261,8 @@ export default function TrendChart() {
             />
             <Legend wrapperStyle={{ fontSize: 12 }} />
 
-            {/* 일별: 지출 막대(IG/FB) + 클릭 선(IG/FB) — Fragment로 감싸면 recharts가 인식 못 함 → 직접 자식 */}
-            {isDay && (
+            {/* 일별 + 전체: IG/FB 막대 + IG/FB 선 (Fragment 금지 → 직접 자식) */}
+            {dayAll && (
               <Bar
                 yAxisId="left"
                 dataKey="지출·IG"
@@ -244,7 +271,7 @@ export default function TrendChart() {
                 barSize={18}
               />
             )}
-            {isDay && (
+            {dayAll && (
               <Bar
                 yAxisId="left"
                 dataKey="지출·FB"
@@ -253,7 +280,7 @@ export default function TrendChart() {
                 barSize={18}
               />
             )}
-            {isDay && (
+            {dayAll && (
               <Line
                 yAxisId="right"
                 type="monotone"
@@ -263,7 +290,7 @@ export default function TrendChart() {
                 dot={{ r: 3 }}
               />
             )}
-            {isDay && (
+            {dayAll && (
               <Line
                 yAxisId="right"
                 type="monotone"
@@ -274,17 +301,17 @@ export default function TrendChart() {
               />
             )}
 
-            {/* 시간대별 / 연령별: 지출 막대 + 클릭 선 */}
-            {!isDay && (
+            {/* 그 외(일별+연령, 시간대별): 지출 막대 + 클릭 선 */}
+            {!dayAll && (
               <Bar
                 yAxisId="left"
                 dataKey="지출"
                 fill={C.oneSpend}
                 radius={[3, 3, 0, 0]}
-                barSize={unit === "hour" ? 10 : 30}
+                barSize={unit === "hour" ? 10 : 28}
               />
             )}
-            {!isDay && (
+            {!dayAll && (
               <Line
                 yAxisId="right"
                 type="monotone"
@@ -300,11 +327,13 @@ export default function TrendChart() {
 
       {/* 안내 */}
       <p className="mt-2 text-[11px] leading-relaxed text-[var(--muted)]">
-        {unit === "day"
-          ? "지출 막대는 Instagram·Facebook 색으로 구분, 클릭은 플랫폼별 선. 선에 마우스를 올리면 그날 클릭한 타겟의 연령대 분포가 표시됩니다."
-          : unit === "hour"
-            ? "시간대(광고주 시간대)별 지출 막대 + 클릭 선. 17시·22시 전후가 가장 높습니다."
-            : "연령대별 지출 막대 + 클릭 선. 35-44세가 지출·클릭 모두 최다입니다."}
+        {hourAgeNoData
+          ? `※ 시간대별은 Meta가 연령별 분해를 제공하지 않아 '전체' 기준으로 표시됩니다. (선택한 '${age}세'는 일별에서 반영)`
+          : dayAll
+            ? "지출 막대는 Instagram·Facebook 색 구분, 클릭은 플랫폼별 선. 선에 마우스를 올리면 그날 클릭한 타겟의 연령대 분포가 표시됩니다."
+            : isDay
+              ? `'${age}세' 연령의 일별 지출(막대)·클릭(선). (플랫폼 통합)`
+              : "시간대(광고주 시간대)별 지출 막대 + 클릭 선. 17시·22시 전후가 가장 높습니다."}
       </p>
     </div>
   );
